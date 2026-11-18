@@ -48,7 +48,7 @@ def main():
     run_id = 'lytools-test'
     directory = OUTPUT_ROOT.expanduser().resolve() / run_id
     results = directory / 'results'
-    results.mkdir(parents=True)
+    results.mkdir(parents=True,exist_ok=True)
     logs = directory / 'logs'
     values = list(range(1, 90))
     params = [(i, value, str(results)) for i, value in enumerate(values)]
@@ -71,7 +71,7 @@ def main():
                       exclude_nodes=None,
                       specific_nodes=None,
                       pbar_update_freq=1,
-                      skip_confirmation=False,
+                      skip_confirmation=True,
                       watch_dog_timeout_seconds=10,
                       error_skip=False,
                       is_skip_unavailable_nodes=True,

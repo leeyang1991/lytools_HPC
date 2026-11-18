@@ -818,9 +818,9 @@ def progress_bar_monitoring(job_name,log_folder=None):
     if log_folder is None:
         log_folder = job_name
     job_name_watch_dog = f"watchdog:{job_name}"
-    job_name_str = job_name
-    if len(job_name) > 10:
-        job_name_str = '+'+job_name[-10:]
+    # job_name_str = job_name
+    # if len(job_name) > 10:
+    #     job_name_str = '+'+job_name[-10:]
     hpc_redis = HPC_redis()
     info_overall=hpc_redis.r.hgetall(job_name)
     total = info_overall.get(b'total')
@@ -846,7 +846,7 @@ def progress_bar_monitoring(job_name,log_folder=None):
     watch_dog_timeout_seconds = submit_info_dict['Watch Dog Time']
     with Progress(
         TextColumn("{task.fields[watchdog_status]}[black]|{task.fields[alive]}[black]|{task.fields[error]}[black]|{task.fields[requested]}[black]|{task.fields[started]}[black]|{task.fields[success]}[black]|{task.fields[concurrency]}"),
-        TextColumn("{task.description}"),
+        # TextColumn("{task.description}"),
         BarColumn(bar_width=8),
         TextColumn("{task.completed}/{task.total} {task.percentage:>3.0f}%"),
         TextColumn("{task.fields[TimeElapsed]}"),
@@ -856,7 +856,7 @@ def progress_bar_monitoring(job_name,log_folder=None):
         console=console
 
     ) as progress:
-        task_success = progress.add_task(f"{job_name_str}", total=total_int,
+        task_success = progress.add_task(f"{job_name}", total=total_int,
                                          requested=req_count,
                                          alive=0,
                                          success=0,
@@ -866,6 +866,7 @@ def progress_bar_monitoring(job_name,log_folder=None):
                                          concurrency=0,
                                          TimeElapsed='-:--:--',
                                          )
+        progress.console.print(f"[bold black]Job Name:{job_name}[black]")
         progress.console.print(f"[bold green]HeartBeats:{watch_dog_timeout_seconds}s[black]|[bold yellow]Running[black]|[bold red]Error[black]|[bold black]Requested|[bold blue]Started[black]|[bold green]Success[black]|[bold yellow]Concurrency")
         progress.update(task_success, alive=f"[bold yellow]{0}")
         progress.update(task_success, error=f"[bold red]{0}")
