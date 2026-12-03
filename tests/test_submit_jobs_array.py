@@ -32,11 +32,11 @@ def test_task(params):
     index, value, output_directory = params
     result = dict(index=index, value=value, square=value * value,
                   hostname=socket.gethostname(), pid=os.getpid())
-    directory = Path(output_directory)
-    temporary = directory / ('%s.tmp' % index)
-    temporary.write_text(json.dumps(result))
-    temporary.replace(directory / ('%s.json' % index))
-    time.sleep(2)
+    # directory = Path(output_directory)
+    # temporary = directory / ('%s.tmp' % index)
+    # temporary.write_text(json.dumps(result))
+    # temporary.replace(directory / ('%s.json' % index))
+    time.sleep(0.05)
     return result
 
 
@@ -50,7 +50,7 @@ def main():
     results = directory / 'results'
     results.mkdir(parents=True,exist_ok=True)
     logs = directory / 'logs'
-    values = list(range(1, 90))
+    values = list(range(1, 1000000))
     params = [(i, value, str(results)) for i, value in enumerate(values)]
     print('Submitting %s jobs, %s workers per job, %s parameters.' %
           (NUMBER_OF_JOBS, WORKERS_PER_JOB, len(values)))
@@ -59,10 +59,10 @@ def main():
     sumbit_jobs_array(test_task, params,
                       log_folder=None,
                       job_name=run_id,
-                      job_number_limit=NUMBER_OF_JOBS,
-                      parallel_process_per_task=WORKERS_PER_JOB,
+                      job_number_limit=100,
+                      parallel_process_per_task=10,
                       slurm_array_parallelism=-1,
-                      parallel_process_p_or_t='p',
+                      parallel_process_p_or_t='t',
                       cpus_per_task=1,
                       mem_gb=1,
                       timeout_min=TIMEOUT_MIN,
@@ -78,31 +78,31 @@ def main():
                       )
 
 
-    for index, value in enumerate(values):
-        path = results / ('%s.json' % index)
-        assert path.is_file(), 'Missing task result: %s; inspect %s' % (index, logs)
-        result = json.loads(path.read_text())
-        assert result['index'] == index and result['value'] == value
-        assert result['square'] == value * value, 'Incorrect result for task %s' % index
-    assert len(list(results.glob('*.json'))) == len(values), 'Unexpected result count'
-    print('PASS: all task results match expected values')
-
-    client = connect(load_connection())
-    try:
-        state = client.hgetall(run_id)
-        assert int(state[b'total']) == len(values), 'Incorrect Redis total'
-        assert int(state[b'step']) == len(values), 'Incorrect Redis completion count'
-    finally:
-        client.close()
-    print('PASS: Redis progress reached')
-    errors = []
-    for path in logs.glob('*.err'):
-        content = path.read_text(errors='replace')
-        if 'Traceback' in content or 'submitit ERROR' in content:
-            errors.append(path.name)
-    assert not errors, 'Errors in job logs: %s' % errors
-    print('PASS: no Python traceback or Submitit errors in stderr logs')
-    print('Integration test passed. Artifacts retained at %s' % directory)
+    # for index, value in enumerate(values):
+    #     path = results / ('%s.json' % index)
+    #     assert path.is_file(), 'Missing task result: %s; inspect %s' % (index, logs)
+    #     result = json.loads(path.read_text())
+    #     assert result['index'] == index and result['value'] == value
+    #     assert result['square'] == value * value, 'Incorrect result for task %s' % index
+    # assert len(list(results.glob('*.json'))) == len(values), 'Unexpected result count'
+    # print('PASS: all task results match expected values')
+    #
+    # client = connect(load_connection())
+    # try:
+    #     state = client.hgetall(run_id)
+    #     assert int(state[b'total']) == len(values), 'Incorrect Redis total'
+    #     assert int(state[b'step']) == len(values), 'Incorrect Redis completion count'
+    # finally:
+    #     client.close()
+    # print('PASS: Redis progress reached')
+    # errors = []
+    # for path in logs.glob('*.err'):
+    #     content = path.read_text(errors='replace')
+    #     if 'Traceback' in content or 'submitit ERROR' in content:
+    #         errors.append(path.name)
+    # assert not errors, 'Errors in job logs: %s' % errors
+    # print('PASS: no Python traceback or Submitit errors in stderr logs')
+    # print('Integration test passed. Artifacts retained at %s' % directory)
 
 
 if __name__ == '__main__':

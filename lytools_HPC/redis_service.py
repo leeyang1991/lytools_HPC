@@ -147,6 +147,7 @@ def stop_redis():
     Returns False when no configuration exists or the service is unreachable.
     """
     import fcntl
+    print('Stopping Redis service')
     directory = config_path().parent
     if not directory.exists():
         return False
@@ -156,7 +157,9 @@ def stop_redis():
         try:
             info = load_connection()
         except FileNotFoundError:
+
             return False
+
         return _shutdown(info)
 
 
@@ -168,15 +171,42 @@ def _shutdown(info):
         except redis.ConnectionError:
             return False
         client.shutdown(save=True)
+        print('Redis service stopped')
         config_path().unlink(missing_ok=True)
         return True
     finally:
         client.close()
 
 
-def _set_lifetime(info, timeout_min):
-    """Called under startup lock; never shorten an existing shared lifetime."""
-    info['expires_at'] = max(info.get('expires_at', 0), time.time() + timeout_min * 60)
+IDLE_SECONDS = 3600
+WATCH_INTERVAL_SECONDS = 30
+SLURM_TERMINAL_STATES = {
+    'BF', 'CA', 'CD', 'DL', 'F', 'NF', 'OOM', 'PR', 'TO',
+}
+
+
+def _slurm_is_idle():
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith('SQUEUE_')}
+    result = subprocess.run(
+        ['squeue', '--all', '--noheader', '--user=%s' % os.getuid(),
+         '--states=all', '--format=%t'],
+        capture_output=True, text=True, check=True, timeout=5, env=env,
+    )
+    return all(state in SLURM_TERMINAL_STATES for state in result.stdout.split())
+
+
+def _command_counts(client):
+    stats = client.info('commandstats')
+    counts = {name: values['calls'] for name, values in stats.items()
+              if name.startswith('cmdstat_')}
+    counts.setdefault('cmdstat_info', 0)
+    return counts
+
+
+def _start_watcher(info):
+    """Replace the previous watcher while holding the startup lock."""
+    info.pop('expires_at', None)
     info['lifecycle_token'] = secrets.token_hex(16)
     save_connection(info)
     log_path = config_path().parent / 'redis-lifecycle.log'
@@ -188,23 +218,51 @@ def _set_lifetime(info, timeout_min):
 
 
 def _watch_lifetime(token):
-    """Detached watcher survives the submitting Python process exiting."""
+    """Stop the service after an uninterrupted idle observation window."""
     import fcntl
-    while True:
-        fd = os.open(str(config_path().parent / 'redis.lock'), os.O_CREAT | os.O_RDWR, 0o600)
-        with os.fdopen(fd, 'w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                info = load_connection()
-            except FileNotFoundError:
-                return
-            if info.get('lifecycle_token') != token:
-                return
-            if time.time() >= info['expires_at']:
-                if not _shutdown(info):
-                    config_path().unlink(missing_ok=True)
-                return
-        time.sleep(1)
+    directory = config_path().parent
+    previous_counts = None
+    idle_since = None
+    client = None
+    try:
+        while True:
+            fd = os.open(str(directory / 'redis.lock'), os.O_CREAT | os.O_RDWR, 0o600)
+            with os.fdopen(fd, 'w') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    info = load_connection()
+                except FileNotFoundError:
+                    return
+                if info.get('lifecycle_token') != token:
+                    return
+                if client is None:
+                    client = connect(info)
+                try:
+                    if _slurm_is_idle():
+                        counts = _command_counts(client)
+                        now = time.monotonic()
+                        if counts != previous_counts:
+                            idle_since = now
+                        # INFO reports counters before counting its own execution.
+                        counts['cmdstat_info'] += 1
+                        previous_counts = counts
+                        if now - idle_since >= IDLE_SECONDS:
+                            if (_slurm_is_idle() and _command_counts(client) == previous_counts
+                                    and _shutdown(info)):
+                                return
+                            previous_counts = None
+                            idle_since = None
+                    else:
+                        previous_counts = None
+                        idle_since = None
+                except (OSError, subprocess.SubprocessError, redis.RedisError) as exc:
+                    print('Redis idle check failed: %s' % exc, file=sys.stderr, flush=True)
+                    previous_counts = None
+                    idle_since = None
+            time.sleep(WATCH_INTERVAL_SECONDS)
+    finally:
+        if client is not None:
+            client.close()
 
 
 def ensure_redis(timeout_min=600):
@@ -212,8 +270,9 @@ def ensure_redis(timeout_min=600):
 
     Call on the allocated node before submitting jobs. The home directory must
     be shared with workers. An existing reachable service is reused.
+    timeout_min is retained for callers that still pass it. Automatic shutdown
+    uses the idle window and Slurm queue state.
     """
-    # print('Starting or reusing Redis service (timeout=%s min)' % timeout_min)
     if isinstance(timeout_min, bool) or not math.isfinite(timeout_min) or timeout_min <= 0:
         raise ValueError('timeout_min must be a finite positive number')
     # Serialize startup across processes sharing this configuration directory.
@@ -241,7 +300,7 @@ def ensure_redis(timeout_min=600):
         if client is not None:
             try:
                 enable_persistence(client, data_directory)
-                _set_lifetime(info, timeout_min)
+                _start_watcher(info)
                 return info
             finally:
                 client.close()
@@ -250,7 +309,7 @@ def ensure_redis(timeout_min=600):
         # Binding a probe alone cannot reserve a port for another process;
         # retry startup if another process wins the race.
         for attempt in range(10):
-            print('Starting Redis service (timeout=%s min)' % timeout_min)
+            print('Starting Redis service')
             port = 20001 + secrets.randbelow(65535 - 20000)
             with socket.socket() as probe:
                 try:
@@ -280,7 +339,7 @@ def ensure_redis(timeout_min=600):
                     time.sleep(1)
                     continue
                 info.update(pid=process.pid, executable=str(executable))
-                _set_lifetime(info, timeout_min)
+                _start_watcher(info)
                 return info
             if process.poll() is None:
                 process.terminate()
@@ -292,3 +351,7 @@ def ensure_redis(timeout_min=600):
         raise RuntimeError('Could not start Redis; inspect redis-*.log in %s' % directory)
 
 
+if __name__ == '__main__':
+    if len(sys.argv) != 3 or sys.argv[1] != '--watch':
+        sys.exit('Usage: redis_service.py --watch TOKEN')
+    _watch_lifetime(sys.argv[2])

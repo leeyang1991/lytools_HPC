@@ -203,9 +203,6 @@ Tests may download and start Redis. On HPC, the submission test submits real job
 - **Node filtering:** Automatic node filtering and helper parsers target node names with the `cn` prefix. Set `is_skip_unavailable_nodes=False` for local runs or clusters using other naming conventions.
 - **Monitor completion:** If `scancel` exists, the current monitor invokes it for the recorded job when monitoring ends. Otherwise, cancellation is skipped.
 
-## License
-
-[MIT](LICENSE)
 
 ## Redis Lifetime and Manual Shutdown
 
@@ -235,3 +232,8 @@ exists or the service cannot be reached. Authentication and other server errors
 are propagated. Stopping Redis affects every run using it. Queue waiting counts
 against the lifetime; this timer does not extend automatically while jobs run.
 The watchdog requires its node and Python environment to remain available.
+
+
+## License
+
+[MIT](LICENSE)

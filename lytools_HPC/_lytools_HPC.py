@@ -10,6 +10,7 @@ import threading
 import multiprocessing
 from pathos.multiprocessing import ProcessPool
 import time
+from rich.table import Column
 from rich.text import Text
 import datetime
 import hashlib
@@ -850,9 +851,9 @@ def progress_bar_monitoring(job_name,log_folder=None):
         BarColumn(bar_width=8),
         TextColumn("{task.completed}/{task.total} {task.percentage:>3.0f}%"),
         TextColumn("{task.fields[TimeElapsed]}"),
-        IterSpeedColumn(),
+        IterSpeedColumn(table_column=Column(no_wrap=True, overflow="ellipsis")),
         # TransferSpeedColumn(),
-        TimeRemainingColumn(),
+        TimeRemainingColumn(table_column=Column(no_wrap=True, overflow="ellipsis")),
         console=console
 
     ) as progress:
